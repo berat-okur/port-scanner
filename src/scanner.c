@@ -16,6 +16,74 @@
 #include <netdb.h>      // getservbyport: port numarasindan servis adi
 #include <unistd.h>     // close: soketi kapatir
 
+/*
+ * TEK BIR PORTU TARAR ve sonucu ekrana yazar.
+ *
+ * Bu kod eskiden main'deki dongunun icindeydi. Ayri bir fonksiyona tasidik, cunku:
+ *   - main daha kisa ve okunakli oluyor (dongu tek satira indi)
+ *   - ileride thread'ler bu fonksiyonu calistiracak: bir thread'e
+ *     "su fonksiyonu calistir" diyebilmek icin isin bir fonksiyonda olmasi gerekir
+ *
+ * main'den ONCE yazilmali: derleyici dosyayi yukaridan asagiya okur,
+ * main icinde portu_tara'yi gordugunde onu onceden taniyor olmali.
+ *
+ * Parametreler:
+ *   ip   - taranacak IP adresi (main'de zaten kontrol edilip cevrildi)
+ *   port - taranacak port numarasi
+ *
+ * void: fonksiyon bir deger dondurmuyor, sonucu kendisi yazdiriyor.
+ */
+void portu_tara(struct in_addr ip, int port)
+{
+    // Yeni bir TCP soketi olustur.
+    // Her port icin yeni soket gerekir: bir soket sadece bir baglanti denemesinde kullanilabilir.
+    int sock = socket(AF_INET, SOCK_STREAM, 0); // AF_INET = IPv4, SOCK_STREAM = TCP
+
+    // Baglanacagimiz adres: IP + port
+    struct sockaddr_in hedef = {0};
+    hedef.sin_family = AF_INET;
+    hedef.sin_port = htons(port); // port numarasini ag bayt sirasina cevir
+    hedef.sin_addr = ip;          // IP main'de zaten kontrol edilip cevrildi
+
+    // TIMEOUT: cevap vermeyen portta en fazla 0.5 saniye bekle.
+    // Ayarlanmazsa Linux cevap gelmeyen portta ~2 dakika bekler.
+    // socket()'ten SONRA (ayarlanacak soket olmali) ve
+    // connect()'ten ONCE (ayar baglanti denemesinde gecerli olmali) yapilmali.
+    struct timeval sure;
+    sure.tv_sec = 0;       // saniye
+    sure.tv_usec = 500000; // mikrosaniye (500000 = 0.5 saniye)
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &sure, sizeof(sure));
+
+    // Baglanmayi dene ve sonuca gore portun durumunu yazdir
+    if (connect(sock, (struct sockaddr *)&hedef, sizeof(hedef)) == 0)
+    {
+        // ACIK: baglanti kuruldu, bu portta bir servis dinliyor.
+        // /etc/services dosyasinda bu portun bilinen bir servis adi var mi?
+        struct servent *servis = getservbyport(htons(port), "tcp");
+
+        // Bulunamazsa servis NULL olur. NULL'in icini (servis->s_name)
+        // okumaya calismak programi cokertir, o yuzden once kontrol ediyoruz.
+        if (servis != NULL)
+            printf("Port %d ACIK (%s)\n", port, servis->s_name);
+        else
+            printf("Port %d ACIK (bilinmiyor)\n", port);
+    }
+    else if (errno == ECONNREFUSED)
+    {
+        // KAPALI: karsi taraf aninda "burada kimse yok" dedi (RST paketi)
+        printf("Port %d KAPALI\n", port);
+    }
+    else
+    {
+        // FILTRELI: 0.5 saniyede hic cevap gelmedi.
+        // Arada muhtemelen paketleri sessizce atan bir firewall var.
+        printf("Port %d FILTRELI\n", port);
+    }
+
+    // Soketi kapat, bir sonraki port icin yenisini acacagiz
+    close(sock);
+}
+
 int main(int argc, char *argv[])
 {
     // 1) ARGUMAN SAYISI KONTROLU
@@ -52,56 +120,11 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // 5) TARAMA DONGUSU: her port icin ayni islemi tekrarla
+    // 5) TARAMA DONGUSU: her port icin portu_tara fonksiyonunu cagir.
+    // Butun is fonksiyonun icinde oldugu icin dongu tek satira indi.
     for (int port = bas; port <= son; port++)
     {
-        // Yeni bir TCP soketi olustur.
-        // Her port icin yeni soket gerekir: bir soket sadece bir baglanti denemesinde kullanilabilir.
-        int sock = socket(AF_INET, SOCK_STREAM, 0); // AF_INET = IPv4, SOCK_STREAM = TCP
-
-        // Baglanacagimiz adres: IP + port
-        struct sockaddr_in hedef = {0};
-        hedef.sin_family = AF_INET;
-        hedef.sin_port = htons(port); // port numarasini ag bayt sirasina cevir
-        hedef.sin_addr = ip;          // IP 4. adimda zaten kontrol edilip cevrildi
-
-        // TIMEOUT: cevap vermeyen portta en fazla 0.5 saniye bekle.
-        // Ayarlanmazsa Linux cevap gelmeyen portta ~2 dakika bekler.
-        // socket()'ten SONRA (ayarlanacak soket olmali) ve
-        // connect()'ten ONCE (ayar baglanti denemesinde gecerli olmali) yapilmali.
-        struct timeval sure;
-        sure.tv_sec = 0;       // saniye
-        sure.tv_usec = 500000; // mikrosaniye (500000 = 0.5 saniye)
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &sure, sizeof(sure));
-
-        // Baglanmayi dene ve sonuca gore portun durumunu yazdir
-        if (connect(sock, (struct sockaddr *)&hedef, sizeof(hedef)) == 0)
-        {
-            // ACIK: baglanti kuruldu, bu portta bir servis dinliyor.
-            // /etc/services dosyasinda bu portun bilinen bir servis adi var mi?
-            struct servent *servis = getservbyport(htons(port), "tcp");
-
-            // Bulunamazsa servis NULL olur. NULL'in icini (servis->s_name)
-            // okumaya calismak programi cokertir, o yuzden once kontrol ediyoruz.
-            if (servis != NULL)
-                printf("Port %d ACIK (%s)\n", port, servis->s_name);
-            else
-                printf("Port %d ACIK (bilinmiyor)\n", port);
-        }
-        else if (errno == ECONNREFUSED)
-        {
-            // KAPALI: karsi taraf aninda "burada kimse yok" dedi (RST paketi)
-            printf("Port %d KAPALI\n", port);
-        }
-        else
-        {
-            // FILTRELI: 0.5 saniyede hic cevap gelmedi.
-            // Arada muhtemelen paketleri sessizce atan bir firewall var.
-            printf("Port %d FILTRELI\n", port);
-        }
-
-        // Soketi kapat, bir sonraki port icin yenisini acacagiz
-        close(sock);
+        portu_tara(ip, port);
     }
 
     return 0; // 0 = basariyla bitti
