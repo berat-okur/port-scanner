@@ -4,7 +4,7 @@ TARGET  = portscanner
 SRC     = src/scanner.c
 
 $(TARGET): $(SRC)
-	$(CC) $(CFLAGS) $(SRC) -o $(TARGET)
+	$(CC) $(CFLAGS) $(SRC) -o $(TARGET) -pthread
 
 clean:
 	rm -f $(TARGET)
