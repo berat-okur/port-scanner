@@ -63,7 +63,7 @@ Port 85 FILTRELI
 ## 🗺️ Roadmap
 
 - [x] **v1**: TCP connect scan, open / closed / filtered detection with `errno`, 0.5 s timeout
-- [ ] Input validation (invalid IP addresses and port ranges)
+- [x] Input validation (invalid IP addresses and port ranges)
 - [ ] Service names for open ports (`22` ssh, `80` http, ...)
 - [ ] Multithreading with `pthread` for much faster scans
 - [ ] Banner grabbing to detect service versions
